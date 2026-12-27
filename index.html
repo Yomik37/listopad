@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listopad</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #15171a; color: #e9e6df;
+    font: 17px/1.5 "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 28px 48px; padding: 20px 16px;
+  }
+  #pad {
+    width: min(94vw, 88vh, 640px); aspect-ratio: 1; flex: none;
+    background: #24272c; border: 1px solid #3a3e45; border-radius: 18px; padding: 3%;
+    display: grid; grid-template: repeat(9, 1fr) / repeat(9, 1fr); gap: 1.6%;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #pad button {
+    border: 0; padding: 0; margin: 0; min-width: 0; min-height: 0;
+    border-radius: 12%; background: #565a61; cursor: pointer; touch-action: none;
+  }
+  #pad button.kul { border-radius: 50%; transform: scale(.72); }
+  #pad button:focus-visible, .ovl button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .bok { width: min(94vw, 390px); }
+  h1 { font-size: 38px; line-height: 1.1; margin: 0; }
+  .pod { color: #b3b0a8; margin: 2px 0 14px; }
+  #stav { min-height: 3em; margin: 0 0 4px; }
+  #cisla { min-height: 1.5em; margin: 0 0 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bok button { font: inherit; color: inherit; cursor: pointer; border-radius: 10px; }
+  .bok button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #hry { display: grid; gap: 8px; margin: 0 0 16px; }
+  #hry button { text-align: left; padding: 9px 14px; border: 1px solid #3a3e45; background: #1d2024; }
+  #hry button[aria-pressed=true] { border-color: #3dff4e; background: #1b2b1e; }
+  #hry b, #hry span { display: block; }
+  #hry span { font-size: 15px; line-height: 1.4; color: #b3b0a8; }
+  #hry .rek { color: #ffe629; }
+  .ovl { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ovl button { flex: 1 1 45%; font-weight: 600; padding: 11px 12px; border: 1px solid #555b64; background: transparent; }
+  .ovl button.hl { flex-basis: 100%; background: #3ddc4b; border-color: #3ddc4b; color: #08220b; }
+  .ovl button:disabled { opacity: .4; cursor: default; }
+  .prav { color: #b3b0a8; font-size: 15px; margin: 14px 0 0; }
+</style>
+</head>
+<body>
+<div id="pad" role="group" aria-label="Launchpad"></div>
+<div class="bok">
+  <h1>Listopad</h1>
+  <p class="pod">List her na padu</p>
+  <p id="stav" role="status"></p>
+  <p id="cisla"></p>
+  <div id="hry"></div>
+  <div class="ovl">
+    <button id="bSpustit" class="hl">Připojit Launchpad</button>
+    <button id="bNabidka">Nabídka</button>
+    <button id="bZnovu">Znovu</button>
+    <button id="bOdpojit" style="flex-basis:100%" disabled>Bezpečně odpojit</button>
+  </div>
+  <p class="prav">Na padu: kulaté tlačítko vpravo nahoře je nabídka, to vedle něj spustí hru znovu.</p>
+</div>
+
+<script>
+"use strict";
+/* ---------- barvy Launchpadu ---------- */
+const barva = (g, r) => 16 * g + r + 12;
+const NIC = 12, ZELENA = barva(3, 0), TZELENA = barva(1, 0), ZLUTA = barva(3, 2),
+      ORANZ = barva(2, 3), CERVENA = barva(0, 3), TCERVENA = barva(0, 1);
+const CSS = { [NIC]: "#565a61", [ZELENA]: "#3dff4e", [TZELENA]: "#2f7a37", [ZLUTA]: "#ffe629",
+              [ORANZ]: "#ff9417", [CERVENA]: "#ff2a1a", [TCERVENA]: "#85291f" };
+
+/* Klíč tlačítka = "stav,číslo", stejně jako ve zprávě MIDI */
+const mriz = (r, s) => 0x90 + "," + (16 * r + s);
+const horni = s => 0xB0 + "," + (104 + s);
+const NABIDKA = horni(7), ZNOVU = horni(6);
+const TORANZ = barva(1, 1);
+CSS[TORANZ] = "#8a6a2a";
+
+/* ---------- pad na obrazovce ---------- */
+const $ = id => document.getElementById(id);
+const pole = new Map(), klice = [];
+function pridej(klic, kul, popis) {
+  const b = document.createElement("button");
+  if (kul) b.className = "kul";
+  b.setAttribute("aria-label", popis);
+  b.addEventListener("pointerdown", e => { e.preventDefault(); stisk(klic); });
+  b.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); stisk(klic); }
+  });
+  $("pad").append(b); pole.set(klic, b); klice.push(klic);
+}
+["Šipka nahoru", "Šipka dolů", "Šipka doleva", "Šipka doprava", "Horní tlačítko 5", "Horní tlačítko 6", "Znovu", "Nabídka"]
+  .forEach((p, s) => pridej(horni(s), true, p));
+$("pad").append(document.createElement("span"));
+for (let r = 0; r < 8; r++) for (let s = 0; s < 9; s++)
+  pridej(mriz(r, s), s === 8, s === 8 ? "Pravé tlačítko " + (r + 1) : `Řada ${r + 1}, sloupec ${s + 1}`);
+
+/* ---------- zvuk ---------- */
+let ac = null, sum = null;
+function zapniZvuk() {
+  try {
+    if (!ac) {
+      ac = new AudioContext();
+      sum = ac.createBuffer(1, ac.sampleRate * 0.5, ac.sampleRate);
+      const d = sum.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === "suspended") ac.resume().catch(() => {});
+  } catch (e) { ac = null; }
+}
+function bouch() {
+  if (!ac || ac.state !== "running") return;
+  const t = ac.currentTime, lad = 0.85 + Math.random() * 0.3;
+  const n = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  n.buffer = sum; f.type = "lowpass";
+  f.frequency.setValueAtTime(2600 * lad, t); f.frequency.exponentialRampToValueAtTime(120, t + 0.4);
+  g.gain.setValueAtTime(0.45, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+  n.connect(f).connect(g).connect(ac.destination); n.start(t); n.stop(t + 0.48);
+  const o = ac.createOscillator(), h = ac.createGain();
+  o.frequency.setValueAtTime(150 * lad, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.3);
+  h.gain.setValueAtTime(0.55, t); h.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  o.connect(h).connect(ac.destination); o.start(t); o.stop(t + 0.37);
+}
+
+function ozvi(typ, f1, f2, delka, sila) { // jednoduchý tón, případně se sjezdem
+  if (!ac || ac.state !== "running") return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.type = typ; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + delka);
+  g.gain.setValueAtTime(sila, t); g.gain.exponentialRampToValueAtTime(0.001, t + delka);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + delka + 0.02);
+}
+function krup() {
+  if (!ac || ac.state !== "running") return;
+  [0, 0.06, 0.11].forEach((d, i) => {
+    const t = ac.currentTime + d, n = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    n.buffer = sum; f.type = "bandpass"; f.frequency.value = 2600 - i * 500; f.Q.value = 1.2;
+    g.gain.setValueAtTime(0.5 - i * 0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    n.connect(f).connect(g).connect(ac.destination); n.start(t, i * 0.1); n.stop(t + 0.06);
+  });
+}
+const TONY = [262, 294, 330, 392, 440, 523, 587, 659];
+const ton = s => ozvi("triangle", TONY[s], TONY[s], 0.35, 0.4);
+const tuk = () => ozvi("sine", 900, 380, 0.07, 0.5);
+const chybne = () => ozvi("sawtooth", 150, 70, 0.4, 0.25);
+
+/* ---------- společné věci ---------- */
+const ted = () => performance.now();
+const hlas = t => { $("stav").textContent = t; };
+const cisla = t => { $("cisla").textContent = t; };
+const nahodne = n => Math.floor(Math.random() * n);
+const sklon = (n, a, b, c) => n + " " + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+
+let vybuchy = [];
+const vybuch = (r, s) => { vybuchy.push({ r, s, od: ted() }); bouch(); };
+function kresliVybuchy(o, t, posledniRada) {
+  for (const v of vybuchy) {
+    const f = t - v.od;
+    // barva středu, prvního a druhého kruhu v čase
+    const b = f < 90 ? [ZLUTA] : f < 200 ? [ZLUTA, ORANZ] : f < 340 ? [ORANZ, CERVENA, CERVENA] : [TCERVENA, TCERVENA, TCERVENA];
+    for (let r = v.r - 2; r <= v.r + 2; r++) for (let s = v.s - 2; s <= v.s + 2; s++) {
+      if (r < 0 || r > posledniRada || s < 0 || s > 7) continue;
+      const dr = Math.abs(r - v.r), ds = Math.abs(s - v.s);
+      if (dr + ds > 2) continue;
+      const c = b[Math.max(dr, ds)];
+      if (c) o.set(mriz(r, s), c);
+    }
+  }
+}
+function ohnostroj(od, delka) { // vrací funkci, která se volá v každém snímku; true = dohořelo
+  let dalsi = od;
+  return t => {
+    if (t - od > delka) return true;
+    if (t >= dalsi) { vybuch(nahodne(7), nahodne(8)); dalsi = t + 380; }
+    return false;
+  };
+}
+
+/* ---------- rekordy ---------- */
+let rekordy = {};
+try { rekordy = JSON.parse(localStorage.getItem("listopad-rekordy")) || {}; } catch (e) {}
+function rekord(id, body, text) { // vrací true, když je to nový rekord
+  if (rekordy[id] && rekordy[id].body >= body) return false;
+  rekordy[id] = { body, text };
+  try { localStorage.setItem("listopad-rekordy", JSON.stringify(rekordy)); } catch (e) {}
+  seznam();
+  return true;
+}
+
+/* ---------- 1. Volný pad ---------- */
+const RYCHLOST = [600, 530, 470, 410, 360, 320, 280, 250]; // ms na jeden řádek, podle kola
+const NAJEDNOU = [1, 1, 2, 2, 2, 3, 3, 3];                 // kolik čtverečků padá naráz
+const TOLERANCE = 160; // ms, kdy ještě platí ťuknutí na místo, odkud čtvereček právě sjel
+
+const volnyPad = {
+  id: "volnypad", jmeno: "Volný pad", popis: "Chytej, co padá. Osm světel je kolo, osm kol je výhra.",
+  ikona: ["COC", "OYO", "COC"],
+  start(t) {
+    Object.assign(this, { konec: false, faze: "hra", kolo: 0, svetla: 0, chyceno: 0, propadlo: 0,
+      kostky: [], fazeOd: 0, chybaOd: -1e9, dalsi: t + 700, minulySl: -1 });
+    hlas(this.popis); this.pocty();
+  },
+  pocty() { cisla(`Kolo ${Math.min(this.kolo + 1, 8)} z 8, chyceno ${this.chyceno}, propadlo ${this.propadlo}`); },
+  tuk(r, s, t) {
+    if (this.faze !== "hra") return;
+    let i = this.kostky.findIndex(k => k.r === r && k.s === s);
+    if (i < 0) i = this.kostky.findIndex(k => k.r - 1 === r && k.s === s && t - k.krok < TOLERANCE);
+    if (i < 0) return;
+    const k = this.kostky.splice(i, 1)[0];
+    vybuch(k.r, k.s);
+    this.chyceno++; this.svetla++;
+    if (!this.kostky.length) this.dalsi = Math.min(this.dalsi, t + 350);
+    if (this.svetla === 8) { this.faze = "kolo"; this.fazeOd = t; this.kostky = []; hlas("Kolo " + (this.kolo + 1) + " hotové!"); }
+    this.pocty();
+  },
+  tik(t) {
+    if (this.faze === "hra") {
+      const rych = RYCHLOST[this.kolo];
+      for (const k of this.kostky) if (t - k.krok >= rych) { k.r++; k.krok = t; }
+      const pred = this.kostky.length;
+      this.kostky = this.kostky.filter(k => k.r < 7);
+      const ztraty = pred - this.kostky.length;
+      if (ztraty) {
+        this.propadlo += ztraty; this.svetla = Math.max(0, this.svetla - ztraty); this.chybaOd = t;
+        if (!this.kostky.length) this.dalsi = Math.min(this.dalsi, t + 450);
+        this.pocty();
+      }
+      if (t >= this.dalsi && this.kostky.length < NAJEDNOU[this.kolo]) {
+        let s;
+        do s = nahodne(8); while (s === this.minulySl || this.kostky.some(k => k.s === s));
+        this.minulySl = s;
+        this.kostky.push({ r: 0, s, krok: t });
+        this.dalsi = t + rych * 7 / NAJEDNOU[this.kolo];
+      }
+    } else if (this.faze === "kolo" && t - this.fazeOd > 1300) {
+      this.kolo++; this.svetla = 0;
+      if (this.kolo === 8) {
+        this.faze = "vyhra"; this.fazeOd = t; this.ohen = ohnostroj(t, 5000);
+        rekord(this.id, 1e6 - this.propadlo, "výhra, propadlo " + this.propadlo);
+        hlas("Výhra! Všech osm kol je za tebou.");
+      } else {
+        this.faze = "hra"; this.dalsi = t + 500;
+        rekord(this.id, this.kolo + 1, (this.kolo + 1) + ". kolo");
+        hlas("Kolo " + (this.kolo + 1) + ", teď trochu rychleji.");
+      }
+      this.pocty();
+    } else if (this.faze === "vyhra" && !this.konec) this.konec = this.ohen(t);
+  },
+  kresli(o, t) {
+    kresliVybuchy(o, t, 6);
+    for (const k of this.kostky) o.set(mriz(k.r, k.s), ZELENA);
+    const linka = f => { for (let s = 0; s < 8; s++) { const c = f(s); if (c) o.set(mriz(7, s), c); } };
+    if (this.faze === "kolo") { if (Math.floor((t - this.fazeOd) / 160) % 2 === 0) linka(() => ZLUTA); }
+    else if (this.faze === "vyhra") linka(s => [ZLUTA, ORANZ, CERVENA, ZELENA][(s + Math.floor((t - this.fazeOd) / 200)) % 4]);
+    else if (t - this.chybaOd < 280) linka(() => CERVENA);
+    else linka(s => s < this.svetla && ZLUTA);
+    for (let i = 0; i < this.kolo; i++) o.set(mriz(i, 8), ZELENA);
+  }
+};
+
+/* ---------- 2. Hadopad ---------- */
+const SMERY = [[-1, 0], [1, 0], [0, -1], [0, 1]]; // nahoru, dolů, doleva, doprava
+const hadopad = {
+  id: "hadopad", jmeno: "Hadopad", popis: "Žer jablka, nežer sebe.",
+  ikona: ["GG.", ".G.", ".YC"],
+  start(t) {
+    Object.assign(this, { konec: false, mrtvy: false, vyhra: false, had: [[4, 3], [4, 2], [4, 1]], smer: [0, 1], fronta: [],
+      jablka: 0, krok: t + 900, konecOd: 0 });
+    this.nasad(); hlas(this.popis); this.pocty();
+  },
+  pocty() { cisla("Snědeno: " + sklon(this.jablka, "jablko", "jablka", "jablek")); },
+  je(r, s) { return this.had.some(c => c[0] === r && c[1] === s); },
+  nasad() {
+    const v = [];
+    for (let r = 0; r < 8; r++) for (let s = 0; s < 8; s++) if (!this.je(r, s)) v.push([r, s]);
+    this.jablko = v.length ? v[nahodne(v.length)] : null;
+  },
+  zatoc(d) {
+    if (this.konec || this.mrtvy || this.vyhra || this.fronta.length >= 2) return;
+    const m = this.fronta.length ? this.fronta[this.fronta.length - 1] : this.smer;
+    if ((m[0] === 0) !== (d[0] === 0)) this.fronta.push(d); // jen zatáčky do boku
+  },
+  // had jede vodorovně: rozhoduje, jestli jsi ťukl nad něj, nebo pod něj; svisle obdobně
+  tuk(r, s) {
+    const m = this.fronta.length ? this.fronta[this.fronta.length - 1] : this.smer, h = this.had[0];
+    if (m[0] === 0) { if (r !== h[0]) this.zatoc([Math.sign(r - h[0]), 0]); }
+    else if (s !== h[1]) this.zatoc([0, Math.sign(s - h[1])]);
+  },
+  sipka(i) { this.zatoc(SMERY[i]); },
+  tik(t) {
+    if (this.konec) return;
+    if (this.vyhra) { this.konec = this.ohen(t); return; }
+    if (this.mrtvy) { if (t - this.konecOd > 1400) this.konec = true; return; }
+    if (t < this.krok) return;
+    this.krok = t + Math.max(190, 480 - 12 * this.jablka);
+    if (this.fronta.length) this.smer = this.fronta.shift();
+    const h = [(this.had[0][0] + this.smer[0] + 8) % 8, (this.had[0][1] + this.smer[1] + 8) % 8];
+    const zere = this.jablko && h[0] === this.jablko[0] && h[1] === this.jablko[1];
+    const ocas = zere ? null : this.had.pop(); // ocas uhne dřív, než hlava vleze na jeho místo
+    if (this.je(h[0], h[1])) {
+      if (ocas) this.had.push(ocas);
+      this.mrtvy = true; this.konecOd = t; chybne();
+      const novy = this.jablka > 0 && rekord(this.id, this.jablka, sklon(this.jablka, "jablko", "jablka", "jablek"));
+      hlas("Kousl ses. Snědl jsi " + sklon(this.jablka, "jablko", "jablka", "jablek") + "." + (novy ? " Nový rekord!" : ""));
+      return;
+    }
+    this.had.unshift(h);
+    if (zere) {
+      this.jablka++; krup(); this.nasad(); this.pocty();
+      if (!this.jablko) {
+        this.vyhra = true; this.ohen = ohnostroj(t, 5000);
+        rekord(this.id, this.jablka, sklon(this.jablka, "jablko", "jablka", "jablek"));
+        hlas("Výhra! Had je přes celý pad.");
+      }
+    }
+  },
+  kresli(o, t) {
+    if (this.jablko) o.set(mriz(...this.jablko), CERVENA);
+    const blik = this.mrtvy && !this.konec && Math.floor((t - this.konecOd) / 200) % 2 === 0;
+    for (let i = this.had.length - 1; i >= 0; i--)
+      o.set(mriz(...this.had[i]), blik ? CERVENA : this.konec ? TZELENA : i ? ZELENA : ZLUTA);
+    kresliVybuchy(o, t, 7);
+    for (let i = 0; i < Math.min(8, Math.floor(this.jablka / 5)); i++) o.set(mriz(i, 8), CERVENA);
+    if (!this.mrtvy && !this.vyhra) for (let i = 0; i < 4; i++) o.set(horni(i), TZELENA);
+  }
+};
+
+/* ---------- 3. Výpadek ---------- */
+const vypadek = {
+  id: "vypadek", jmeno: "Výpadek", popis: "Koukej, pamatuj, ťukej.",
+  ikona: ["Y.Y", "..Y", "Y.."],
+  start(t) {
+    Object.assign(this, { konec: false, kolo: 1, zivoty: 3 });
+    this.obrazec(t + 500); hlas(this.popis);
+  },
+  pocty() { cisla(`Kolo ${this.kolo}, ` + sklon(this.zivoty, "život", "životy", "životů")); },
+  obrazec(t) {
+    const n = Math.min(this.kolo + 2, 40);
+    this.vzor = new Set(); this.nalez = new Set(); this.vedle = null;
+    while (this.vzor.size < n) this.vzor.add(nahodne(64));
+    this.faze = "pauza"; this.od = t; this.pocty();
+  },
+  tuk(r, s, t) {
+    if (this.faze !== "hadej") return;
+    const p = r * 8 + s;
+    if (this.nalez.has(p)) return;
+    if (this.vzor.has(p)) {
+      this.nalez.add(p); ton(s);
+      if (this.nalez.size === this.vzor.size) { this.faze = "dobre"; this.od = t; }
+      return;
+    }
+    this.vedle = p; this.zivoty--; this.faze = "chyba"; this.od = t; chybne(); this.pocty();
+    if (!this.zivoty) {
+      const novy = rekord(this.id, this.kolo, this.kolo + ". kolo");
+      hlas("Výpadek! Došel jsi do kola " + this.kolo + "." + (novy ? " Nový rekord!" : ""));
+    } else hlas("Vedle. Takhle to mělo být.");
+  },
+  tik(t) {
+    const f = t - this.od;
+    if (this.faze === "pauza" && f > 0) { this.faze = "ukaz"; this.od = t; hlas("Koukej a pamatuj."); }
+    else if (this.faze === "ukaz" && f > 1000 + 250 * this.vzor.size) { this.faze = "hadej"; hlas("Teď ťukej."); }
+    else if (this.faze === "dobre" && f > 900) { this.kolo++; this.obrazec(t + 400); }
+    else if (this.faze === "chyba" && f > 2400) { if (this.zivoty) this.obrazec(t + 400); else this.konec = true; }
+  },
+  kresli(o, t) {
+    const sv = (p, c) => o.set(mriz(p >> 3, p & 7), c);
+    if (this.faze === "ukaz") for (const p of this.vzor) sv(p, ZLUTA);
+    if (this.faze === "chyba") {
+      for (const p of this.vzor) sv(p, ZLUTA);
+      if (Math.floor((t - this.od) / 200) % 2 === 0 || this.konec) sv(this.vedle, CERVENA);
+    }
+    if (this.faze !== "dobre" || Math.floor((t - this.od) / 150) % 2 === 0) for (const p of this.nalez) sv(p, ZELENA);
+    for (let i = 0; i < this.zivoty; i++) o.set(mriz(i, 8), CERVENA);
+  }
+};
+
+/* ---------- 4. Pět a pad ---------- */
+const OSY = [[0, 1], [1, 0], [1, 1], [1, -1]];
+const vPoli = (r, s) => r >= 0 && r < 8 && s >= 0 && s < 8;
+const PETICE = []; // všechny možné pětice na poli 8×8
+for (let r = 0; r < 8; r++) for (let s = 0; s < 8; s++) for (const [dr, ds] of OSY)
+  if (vPoli(r + 4 * dr, s + 4 * ds)) PETICE.push([0, 1, 2, 3, 4].map(i => (r + i * dr) * 8 + s + i * ds));
+
+const petAPad = {
+  id: "petapad", jmeno: "Pět a pad", popis: "Pět v řadě bere všechno.",
+  ikona: ["G.C", ".G.", "C.G"],
+  start(t, znovu) { // hráč 1 = zelený, hráč 2 = červený
+    if (!znovu) { this.proti = null; this.zacina = 1; }
+    Object.assign(this, { konec: false, pole: new Array(64).fill(0), naTahu: this.zacina, posledni: -1, posledniOd: 0,
+      vitezna: null, ohen: null, robotV: t + 700 });
+    if (this.proti) this.vyzva();
+    else { hlas("Ťukni vlevo a hraješ proti počítači, vpravo pro dva hráče."); cisla(""); }
+  },
+  vyzva() {
+    hlas(this.popis);
+    cisla(this.proti === "robot" ? (this.naTahu === 1 ? "Hraješ ty (zelený)" : "Přemýšlí počítač (červený)")
+                                 : "Na tahu je " + (this.naTahu === 1 ? "zelený" : "červený"));
+  },
+  tuk(r, s, t) {
+    if (!this.proti) { this.proti = s < 4 ? "robot" : "clovek"; tuk(); this.vyzva(); return; }
+    if (this.vitezna || this.konec || (this.proti === "robot" && this.naTahu === 2)) return;
+    this.tah(r * 8 + s, t);
+  },
+  tah(p, t) {
+    if (this.pole[p]) return;
+    const h = this.naTahu;
+    this.pole[p] = h; this.posledni = p; this.posledniOd = t; tuk();
+    const petky = PETICE.filter(w => w.every(q => this.pole[q] === h));
+    if (petky.length) {
+      this.vitezna = new Set(petky.flat()); this.vitezOd = t; this.zacina = 3 - h;
+      hlas(h === 1 ? "Vyhrává zelený!" : "Vyhrává červený!"); cisla("");
+      if (this.proti === "robot" && h === 2) { chybne(); this.konec = true; }
+      else this.ohen = ohnostroj(t + 300, 3500);
+    } else if (this.pole.every(Boolean)) {
+      this.konec = true; this.zacina = 3 - this.zacina; hlas("Remíza, pad je plný."); cisla("");
+    } else { this.naTahu = 3 - h; this.robotV = t + 550; this.vyzva(); }
+  },
+  robot() { // každému volnému poli dá body podle rozehraných pětic a vybere nejlepší
+    const VAHA = [1, 10, 90, 900], body = new Array(64).fill(0);
+    for (const w of PETICE) {
+      let ja = 0, on = 0;
+      for (const q of w) { if (this.pole[q] === 2) ja++; else if (this.pole[q] === 1) on++; }
+      if (ja && on) continue;
+      const b = ja === 4 ? 1e7 : on === 4 ? 1e5 : ja ? VAHA[ja] * 1.3 : VAHA[on];
+      for (const q of w) if (!this.pole[q]) body[q] += b;
+    }
+    let nej = -1, kde = 0;
+    for (let q = 0; q < 64; q++) if (!this.pole[q]) {
+      const b = body[q] + Math.random();
+      if (b > nej) { nej = b; kde = q; }
+    }
+    return kde;
+  },
+  tik(t) {
+    if (this.konec) return;
+    if (this.ohen) { this.konec = this.ohen(t); return; }
+    if (this.proti === "robot" && this.naTahu === 2 && t >= this.robotV) this.tah(this.robot(), t);
+  },
+  kresli(o, t) {
+    if (!this.proti) { // vlevo jeden panáček, vpravo dva
+      const ctv = (r, s, c) => { for (let i = 0; i < 4; i++) o.set(mriz(r + (i >> 1), s + (i & 1)), c); };
+      ctv(3, 1, ZELENA); ctv(2, 5, ZELENA); ctv(4, 5, CERVENA);
+      return;
+    }
+    kresliVybuchy(o, t, 7);
+    for (let p = 0; p < 64; p++) if (this.pole[p]) {
+      let c = this.pole[p] === 1 ? ZELENA : CERVENA;
+      if (this.vitezna) {
+        if (!this.vitezna.has(p)) c = c === ZELENA ? TZELENA : TCERVENA;
+        else if (Math.floor((t - this.vitezOd) / 300) % 2) c = ZLUTA;
+      } else if (p === this.posledni && t - this.posledniOd < 900 && Math.floor((t - this.posledniOd) / 150) % 2) c = ZLUTA;
+      o.set(mriz(p >> 3, p & 7), c);
+    }
+    if (!this.vitezna && !this.konec) for (let i = 0; i < 8; i++) o.set(mriz(i, 8), this.naTahu === 1 ? TZELENA : TCERVENA);
+  }
+};
+
+/* ---------- nabídka a přepínání her ---------- */
+const HRY = [volnyPad, hadopad, vypadek, petAPad]; // vlevo nahoře, vpravo nahoře, vlevo dole, vpravo dole
+const ZNAK = { G: ZELENA, Y: ZLUTA, O: ORANZ, C: CERVENA };
+let hra = null; // null = nabídka
+
+function seznam() {
+  $("hry").replaceChildren(...HRY.map(h => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-pressed", hra === h);
+    const radek = (znacka, text, trida) => {
+      const e = document.createElement(znacka); e.textContent = text; if (trida) e.className = trida; b.append(e);
+    };
+    radek("b", h.jmeno); radek("span", h.popis);
+    if (rekordy[h.id]) radek("span", "Rekord: " + rekordy[h.id].text, "rek");
+    b.onclick = () => { zapniZvuk(); spust(h); };
+    return b;
+  }));
+}
+function spust(h, znovu) {
+  hra = h; vybuchy = []; h.start(ted(), znovu); seznam();
+  $("bNabidka").disabled = $("bZnovu").disabled = false;
+}
+function doNabidky() {
+  hra = null; vybuchy = []; seznam(); cisla("");
+  hlas("Ťukni na ikonku a hraj.");
+  $("bNabidka").disabled = $("bZnovu").disabled = true;
+}
+$("bNabidka").onclick = doNabidky;
+$("bZnovu").onclick = () => { zapniZvuk(); if (hra) spust(hra, true); };
+addEventListener("keydown", e => {
+  const i = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(e.key);
+  if (i >= 0 && hra && hra.sipka) { e.preventDefault(); hra.sipka(i); }
+});
+
+function stisk(klic) {
+  zapniZvuk();
+  if (klic === NABIDKA) { doNabidky(); return; }
+  if (klic === ZNOVU) { if (hra) spust(hra, true); return; }
+  const [st, c] = klic.split(",").map(Number);
+  if (st === 0xB0) { if (hra && hra.sipka && c < 108) hra.sipka(c - 104); return; }
+  const r = c >> 4, s = c & 15;
+  if (s > 7) return;
+  if (!hra) spust(HRY[(r > 3 ? 2 : 0) + (s > 3 ? 1 : 0)]);
+  else hra.tuk(r, s, ted());
+}
+
+function obraz(t) {
+  const o = new Map();
+  if (hra) {
+    hra.kresli(o, t);
+    o.set(NABIDKA, TCERVENA);
+    // po konci hry bliká „znovu“
+    o.set(ZNOVU, !hra.konec ? TORANZ : Math.floor(t / 400) % 2 ? NIC : ZELENA);
+  } else HRY.forEach((h, i) => {
+    if (h === vypadek && Math.floor(t / 900) % 2) return; // ikonka Výpadku občas vypadne
+    h.ikona.forEach((radka, r) => [...radka].forEach((z, s) => {
+      if (z !== ".") o.set(mriz(r + (i > 1 ? 5 : 0), s + (i % 2 ? 5 : 0)), ZNAK[z]);
+    }));
+  });
+  return o;
+}
+doNabidky();
+hlas("Připoj Launchpad, nebo hraj rovnou myší.");
+
+/* ---------- Launchpad ---------- */
+let midi = null, vstup = null, vystup = null, odpojeno = false, pripojuji = false;
+const sviti = new Map(); // co opravdu svítí na Launchpadu
+
+function naSvetla(o) {
+  if (!vystup) return;
+  // nejvýš 12 zpráv za snímek, rozsvícení má přednost před zhasnutím
+  const zmeny = klice.filter(k => (o.get(k) || NIC) !== (sviti.get(k) || NIC));
+  zmeny.sort((a, b) => ((o.get(b) || NIC) !== NIC) - ((o.get(a) || NIC) !== NIC));
+  try {
+    for (const k of zmeny.slice(0, 12)) {
+      const [st, c] = k.split(",").map(Number), b = o.get(k) || NIC;
+      vystup.send([st, c, b]); sviti.set(k, b);
+    }
+  } catch (e) { zahod(); }
+}
+function zahod() {
+  if (vstup) vstup.onmidimessage = null;
+  vstup = vystup = null; sviti.clear();
+  $("bOdpojit").disabled = true;
+  $("bSpustit").disabled = false;
+}
+const najdi = porty => [...porty.values()].find(p => /launchpad/i.test(p.name || "") && p.state === "connected");
+
+async function pripoj() { // vrací "ok", "neni" nebo "obsazeny"
+  if (vystup) return "ok";
+  const i = najdi(midi.inputs), o = najdi(midi.outputs);
+  if (!i || !o) return "neni";
+  pripojuji = true;
+  try {
+    await o.open(); await i.open();
+    o.send([0xB0, 0, 0]);
+    sviti.clear();
+    i.onmidimessage = e => {
+      const [st, c, h] = e.data, k = st + "," + c;
+      if (h > 0 && pole.has(k)) stisk(k);
+    };
+    vstup = i; vystup = o;
+    $("bOdpojit").disabled = false; $("bSpustit").disabled = true;
+    return "ok";
+  } catch (e) { zahod(); return "obsazeny"; }
+  finally { pripojuji = false; }
+}
+async function zmenaPortu() {
+  if (vystup && (vystup.state !== "connected" || vstup.state !== "connected")) {
+    zahod(); doNabidky();
+    hlas("Launchpad se odpojil. Až ho zase připojíš, hra ho sama najde.");
+  } else if (!vystup && !odpojeno && !pripojuji && await pripoj() === "ok") {
+    { doNabidky(); hlas("Launchpad je připojený. Ťukni na ikonku a hraj."); }
+  }
+}
+
+$("bSpustit").onclick = async () => {
+  zapniZvuk();
+  odpojeno = false;
+  $("bSpustit").disabled = true;
+  let v = "nejde";
+  if (navigator.requestMIDIAccess) {
+    try {
+      if (!midi) { hlas("Povol v prohlížeči přístup k zařízení MIDI."); midi = await navigator.requestMIDIAccess(); }
+      v = await pripoj();
+      midi.onstatechange = zmenaPortu;
+    } catch (e) { v = "zakaz"; }
+  }
+  $("bSpustit").disabled = v === "ok";
+  if (v === "ok") {
+    { doNabidky(); hlas("Launchpad je připojený. Ťukni na ikonku a hraj."); }
+    return;
+  }
+  hlas({
+    neni: "Launchpad jsem nenašel. Zatím můžeš hrát myší. Až ho připojíš, hra ho sama najde.",
+    obsazeny: "Launchpad používá jiný program. Zavři ho (třeba Živé hraní) a klikni znovu na Připojit Launchpad. Zatím můžeš hrát myší.",
+    zakaz: "Prohlížeč nemá povolený přístup k zařízení MIDI. Povol ho v nastavení stránky. Zatím můžeš hrát myší.",
+    nejde: "Tenhle prohlížeč s Launchpadem neumí, otevři hru v Chromu. Zatím můžeš hrát myší."
+  }[v]);
+};
+$("bOdpojit").onclick = async () => {
+  const i = vstup, o = vystup;
+  odpojeno = true; zahod(); doNabidky(); // od teď se už žádná světla neposílají
+  $("bSpustit").disabled = true;
+  hlas("Odpojuji, ještě chvilku počkej.");
+  try { o.send([0xB0, 0, 0]); } catch (e) {}
+  await new Promise(r => setTimeout(r, 300));
+  try { await i.close(); await o.close(); } catch (e) {}
+  $("bSpustit").disabled = false;
+  hlas("Hotovo, teď můžeš vytáhnout kabel.");
+};
+addEventListener("pagehide", () => {
+  const o = vystup; zahod();
+  if (o) try { o.send([0xB0, 0, 0]); } catch (e) {}
+});
+
+/* ---------- hodiny: běží i když je okno schované za jiným ---------- */
+const naObr = new Map();
+function snimek() {
+  const t = ted();
+  vybuchy = vybuchy.filter(v => t - v.od < 520);
+  if (hra) hra.tik(t);
+  const o = obraz(t);
+  for (const k of klice) {
+    const b = o.get(k) || NIC;
+    if (naObr.get(k) !== b) {
+      naObr.set(k, b);
+      const st = pole.get(k).style;
+      st.background = CSS[b];
+      st.boxShadow = b === NIC ? "none" : "0 0 18px " + CSS[b] + "88";
+    }
+  }
+  naSvetla(o);
+}
+try {
+  const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),30)"])));
+  let zije = false;
+  w.onmessage = () => { zije = true; snimek(); };
+  setTimeout(() => { if (!zije) { w.terminate(); setInterval(snimek, 30); } }, 1500);
+} catch (e) { setInterval(snimek, 30); }
+</script>
+</body>
+</html>
