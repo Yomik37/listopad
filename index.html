@@ -524,17 +524,31 @@ hlas("Připoj Launchpad, nebo hraj rovnou myší.");
 let midi = null, vstup = null, vystup = null, odpojeno = false, pripojuji = false;
 const sviti = new Map(); // co opravdu svítí na Launchpadu
 
-function naSvetla(o) {
-  if (!vystup) return;
-  // nejvýš 12 zpráv za snímek, rozsvícení má přednost před zhasnutím
-  const zmeny = klice.filter(k => (o.get(k) || NIC) !== (sviti.get(k) || NIC));
-  zmeny.sort((a, b) => ((o.get(b) || NIC) !== NIC) - ((o.get(a) || NIC) !== NIC));
+let chci = new Map(); // co má svítit podle hry
+let klidDo = 0;       // po připojení se chvíli nic neposílá, pad se teprve zhasíná
+let obchuzka = 0, obchKde = 0, tikC = 0; // samooprava: kolik světel zbývá poslat znovu
+
+// Volá se každých 10 ms. První Launchpad je pomalý, při rychlejším posílání se příkazy ztrácejí.
+function posli() {
+  if (!vystup || ted() < klidDo) return;
+  tikC++;
   try {
-    for (const k of zmeny.slice(0, 12)) {
-      const [st, c] = k.split(",").map(Number), b = o.get(k) || NIC;
-      vystup.send([st, c, b]); sviti.set(k, b);
+    const zmeny = klice.filter(k => (chci.get(k) || NIC) !== (sviti.get(k) || NIC));
+    if (zmeny.length) {
+      // nejvýš dvě zprávy, rozsvícení má přednost před zhasnutím
+      zmeny.sort((a, b) => ((chci.get(b) || NIC) !== NIC) - ((chci.get(a) || NIC) !== NIC));
+      zmeny.slice(0, 2).forEach(svetlo);
+      obchuzka = klice.length;
+    } else if (obchuzka > 0 && tikC % 2 === 0) {
+      obchuzka--;
+      obchKde = (obchKde + 1) % klice.length;
+      svetlo(klice[obchKde]);
     }
   } catch (e) { zahod(); }
+}
+function svetlo(k) {
+  const [st, c] = k.split(",").map(Number), b = chci.get(k) || NIC;
+  vystup.send([st, c, b]); sviti.set(k, b);
 }
 function zahod() {
   if (vstup) vstup.onmidimessage = null;
@@ -552,7 +566,7 @@ async function pripoj() { // vrací "ok", "neni" nebo "obsazeny"
   try {
     await o.open(); await i.open();
     o.send([0xB0, 0, 0]);
-    sviti.clear();
+    sviti.clear(); klidDo = ted() + 300; obchuzka = klice.length;
     i.onmidimessage = e => {
       const [st, c, h] = e.data, k = st + "," + c;
       if (h > 0 && pole.has(k)) stisk(k);
@@ -601,6 +615,7 @@ $("bOdpojit").onclick = async () => {
   odpojeno = true; zahod(); doNabidky(); // od teď se už žádná světla neposílají
   $("bSpustit").disabled = true;
   hlas("Odpojuji, ještě chvilku počkej.");
+  await new Promise(r => setTimeout(r, 100));
   try { o.send([0xB0, 0, 0]); } catch (e) {}
   await new Promise(r => setTimeout(r, 300));
   try { await i.close(); await o.close(); } catch (e) {}
@@ -628,14 +643,19 @@ function snimek() {
       st.boxShadow = b === NIC ? "none" : "0 0 18px " + CSS[b] + "88";
     }
   }
-  naSvetla(o);
+  chci = o;
+}
+let tiky = 0;
+function hodiny() {
+  if (tiky++ % 3 === 0) snimek();
+  posli();
 }
 try {
-  const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),30)"])));
+  const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),10)"])));
   let zije = false;
-  w.onmessage = () => { zije = true; snimek(); };
-  setTimeout(() => { if (!zije) { w.terminate(); setInterval(snimek, 30); } }, 1500);
-} catch (e) { setInterval(snimek, 30); }
+  w.onmessage = () => { zije = true; hodiny(); };
+  setTimeout(() => { if (!zije) { w.terminate(); setInterval(hodiny, 10); } }, 1500);
+} catch (e) { setInterval(hodiny, 10); }
 </script>
 </body>
 </html>
