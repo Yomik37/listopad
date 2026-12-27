@@ -17,7 +17,7 @@
     width: min(94vw, 88vh, 640px); aspect-ratio: 1; flex: none;
     background: #24272c; border: 1px solid #3a3e45; border-radius: 18px; padding: 3%;
     display: grid; grid-template: repeat(9, 1fr) / repeat(9, 1fr); gap: 1.6%;
-    touch-action: none; user-select: none; -webkit-user-select: none;
+    touch-action: none; user-select: none; -webkit-user-select: none; contain: layout paint;
   }
   #pad button {
     border: 0; padding: 0; margin: 0; min-width: 0; min-height: 0;
@@ -41,6 +41,8 @@
   .ovl { display: flex; flex-wrap: wrap; gap: 8px; }
   .ovl button { flex: 1 1 45%; font-weight: 600; padding: 11px 12px; border: 1px solid #555b64; background: transparent; }
   .ovl button.hl { flex-basis: 100%; background: #3ddc4b; border-color: #3ddc4b; color: #08220b; }
+  #ovladac { flex: 1 1 100%; text-align: center; font-weight: 600; padding: 11px 12px; border-radius: 10px; border: 1px solid #ffe629; color: #ffe629; text-decoration: none; }
+  #ovladac[hidden] { display: none; }
   .ovl button:disabled { opacity: .4; cursor: default; }
   .prav { color: #b3b0a8; font-size: 15px; margin: 14px 0 0; }
 </style>
@@ -55,6 +57,7 @@
   <div id="hry"></div>
   <div class="ovl">
     <button id="bSpustit" class="hl">Připojit Launchpad</button>
+    <a id="ovladac" hidden target="_blank" rel="noopener" href="https://downloads.focusrite.com/novation/launchpad-mk1/launchpad">Stáhnout ovladač od Novation</a>
     <button id="bNabidka">Nabídka</button>
     <button id="bZnovu">Znovu</button>
     <button id="bOdpojit" style="flex-basis:100%" disabled>Bezpečně odpojit</button>
@@ -153,12 +156,13 @@ const nahodne = n => Math.floor(Math.random() * n);
 const sklon = (n, a, b, c) => n + " " + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
 
 let vybuchy = [];
+const dulezite = new Set(); // světla, která mají na padu přednost
 const vybuch = (r, s) => { vybuchy.push({ r, s, od: ted() }); bouch(); };
 function kresliVybuchy(o, t, posledniRada) {
   for (const v of vybuchy) {
     const f = t - v.od;
     // barva středu, prvního a druhého kruhu v čase
-    const b = f < 90 ? [ZLUTA] : f < 200 ? [ZLUTA, ORANZ] : f < 340 ? [ORANZ, CERVENA, CERVENA] : [TCERVENA, TCERVENA, TCERVENA];
+    const b = f < 90 ? [ZLUTA] : f < 200 ? [ZLUTA, ORANZ] : [ORANZ, CERVENA, CERVENA];
     for (let r = v.r - 2; r <= v.r + 2; r++) for (let s = v.s - 2; s <= v.s + 2; s++) {
       if (r < 0 || r > posledniRada || s < 0 || s > 7) continue;
       const dr = Math.abs(r - v.r), ds = Math.abs(s - v.s);
@@ -191,7 +195,7 @@ function rekord(id, body, text) { // vrací true, když je to nový rekord
 /* ---------- 1. Volný pad ---------- */
 const RYCHLOST = [600, 530, 470, 410, 360, 320, 280, 250]; // ms na jeden řádek, podle kola
 const NAJEDNOU = [1, 1, 2, 2, 2, 3, 3, 3];                 // kolik čtverečků padá naráz
-const TOLERANCE = 160; // ms, kdy ještě platí ťuknutí na místo, odkud čtvereček právě sjel
+const TOLERANCE = 220; // ms, kdy ještě platí ťuknutí na místo, odkud čtvereček právě sjel
 
 const volnyPad = {
   id: "volnypad", jmeno: "Volný pad", popis: "Chytej, co padá. Osm světel je kolo, osm kol je výhra.",
@@ -249,7 +253,7 @@ const volnyPad = {
   },
   kresli(o, t) {
     kresliVybuchy(o, t, 6);
-    for (const k of this.kostky) o.set(mriz(k.r, k.s), ZELENA);
+    for (const k of this.kostky) { o.set(mriz(k.r, k.s), ZELENA); dulezite.add(mriz(k.r, k.s)); }
     const linka = f => { for (let s = 0; s < 8; s++) { const c = f(s); if (c) o.set(mriz(7, s), c); } };
     if (this.faze === "kolo") { if (Math.floor((t - this.fazeOd) / 160) % 2 === 0) linka(() => ZLUTA); }
     else if (this.faze === "vyhra") linka(s => [ZLUTA, ORANZ, CERVENA, ZELENA][(s + Math.floor((t - this.fazeOd) / 200)) % 4]);
@@ -320,6 +324,7 @@ const hadopad = {
     const blik = this.mrtvy && !this.konec && Math.floor((t - this.konecOd) / 200) % 2 === 0;
     for (let i = this.had.length - 1; i >= 0; i--)
       o.set(mriz(...this.had[i]), blik ? CERVENA : this.konec ? TZELENA : i ? ZELENA : ZLUTA);
+    dulezite.add(mriz(...this.had[0]));
     kresliVybuchy(o, t, 7);
     for (let i = 0; i < Math.min(8, Math.floor(this.jablka / 5)); i++) o.set(mriz(i, 8), CERVENA);
     if (!this.mrtvy && !this.vyhra) for (let i = 0; i < 4; i++) o.set(horni(i), TZELENA);
@@ -490,7 +495,7 @@ addEventListener("keydown", e => {
   if (i >= 0 && hra && hra.sipka) { e.preventDefault(); hra.sipka(i); }
 });
 
-function stisk(klic) {
+function stisk(klic, kdy = ted()) {
   zapniZvuk();
   if (klic === NABIDKA) { doNabidky(); return; }
   if (klic === ZNOVU) { if (hra) spust(hra, true); return; }
@@ -499,11 +504,12 @@ function stisk(klic) {
   const r = c >> 4, s = c & 15;
   if (s > 7) return;
   if (!hra) spust(HRY[(r > 3 ? 2 : 0) + (s > 3 ? 1 : 0)]);
-  else hra.tuk(r, s, ted());
+  else hra.tuk(r, s, kdy);
 }
 
 function obraz(t) {
   const o = new Map();
+  dulezite.clear();
   if (hra) {
     hra.kresli(o, t);
     o.set(NABIDKA, TCERVENA);
@@ -528,18 +534,26 @@ let chci = new Map(); // co má svítit podle hry
 let klidDo = 0;       // po připojení se chvíli nic neposílá, pad se teprve zhasíná
 let obchuzka = 0, obchKde = 0, tikC = 0; // samooprava: kolik světel zbývá poslat znovu
 
-// Volá se každých 10 ms. První Launchpad je pomalý, při rychlejším posílání se příkazy ztrácejí.
+// První Launchpad je pomalý, při rychlejším posílání se příkazy ztrácejí. Rozestup se hlídá podle
+// skutečného času, takže ani zadýchaný počítač po zaseknutí nepošle všechno naráz.
+const ROZESTUP = 11; // ms na jednu zprávu; pad si bere nová data jednou za 10 ms
+let posliOd = 0;
 function posli() {
-  if (!vystup || ted() < klidDo) return;
-  tikC++;
+  const t = ted();
+  if (!vystup || t < klidDo || t - posliOd < ROZESTUP) return;
+  let kolik = 1;
+  posliOd = t; tikC++;
   try {
-    const zmeny = klice.filter(k => (chci.get(k) || NIC) !== (sviti.get(k) || NIC));
-    if (zmeny.length) {
-      // nejvýš dvě zprávy, rozsvícení má přednost před zhasnutím
-      zmeny.sort((a, b) => ((chci.get(b) || NIC) !== NIC) - ((chci.get(a) || NIC) !== NIC));
-      zmeny.slice(0, 2).forEach(svetlo);
-      obchuzka = klice.length;
-    } else if (obchuzka > 0 && tikC % 2 === 0) {
+    let zmena = false;
+    // pořadí: padající čtverečky a hlava hada, pak další rozsvícení, nakonec zhasínání
+    for (const druh of [k => dulezite.has(k), k => (chci.get(k) || NIC) !== NIC, () => true]) {
+      for (const k of klice) {
+        if (!kolik) break;
+        if ((chci.get(k) || NIC) !== (sviti.get(k) || NIC) && druh(k)) { svetlo(k); kolik--; zmena = true; }
+      }
+    }
+    if (zmena) obchuzka = klice.length;
+    else if (obchuzka > 0 && tikC % 2 === 0) {
       obchuzka--;
       obchKde = (obchKde + 1) % klice.length;
       svetlo(klice[obchKde]);
@@ -569,10 +583,10 @@ async function pripoj() { // vrací "ok", "neni" nebo "obsazeny"
     sviti.clear(); klidDo = ted() + 300; obchuzka = klice.length;
     i.onmidimessage = e => {
       const [st, c, h] = e.data, k = st + "," + c;
-      if (h > 0 && pole.has(k)) stisk(k);
+      if (h > 0 && pole.has(k)) stisk(k, Math.min(e.timeStamp || ted(), ted()));
     };
     vstup = i; vystup = o;
-    $("bOdpojit").disabled = false; $("bSpustit").disabled = true;
+    $("bOdpojit").disabled = false; $("bSpustit").disabled = true; $("ovladac").hidden = true;
     return "ok";
   } catch (e) { zahod(); return "obsazeny"; }
   finally { pripojuji = false; }
@@ -599,12 +613,16 @@ $("bSpustit").onclick = async () => {
     } catch (e) { v = "zakaz"; }
   }
   $("bSpustit").disabled = v === "ok";
+  const windows = /Windows/.test(navigator.userAgent);
+  $("ovladac").hidden = !(v === "neni" && windows);
   if (v === "ok") {
     { doNabidky(); hlas("Launchpad je připojený. Ťukni na ikonku a hraj."); }
     return;
   }
   hlas({
-    neni: "Launchpad jsem nenašel. Zatím můžeš hrát myší. Až ho připojíš, hra ho sama najde.",
+    neni: windows
+      ? "Launchpad jsem nenašel. Je zapojený? Jestli ano, nejspíš chybí ovladač. Stáhni ho tlačítkem níž, nainstaluj a restartuj počítač. Zatím můžeš hrát myší."
+      : "Launchpad jsem nenašel. Zatím můžeš hrát myší. Až ho připojíš, hra ho sama najde.",
     obsazeny: "Launchpad používá jiný program. Zavři ho (třeba Živé hraní) a klikni znovu na Připojit Launchpad. Zatím můžeš hrát myší.",
     zakaz: "Prohlížeč nemá povolený přístup k zařízení MIDI. Povol ho v nastavení stránky. Zatím můžeš hrát myší.",
     nejde: "Tenhle prohlížeč s Launchpadem neumí, otevři hru v Chromu. Zatím můžeš hrát myší."
@@ -629,29 +647,37 @@ addEventListener("pagehide", () => {
 
 /* ---------- hodiny: běží i když je okno schované za jiným ---------- */
 const naObr = new Map();
+let obrOd = 0;
 function snimek() {
   const t = ted();
-  vybuchy = vybuchy.filter(v => t - v.od < 520);
+  vybuchy = vybuchy.filter(v => t - v.od < 430);
   if (hra) hra.tik(t);
   const o = obraz(t);
+  chci = o;
+  // s připojeným Launchpadem se obrazovka kreslí úsporně, ať zbyde výkon na hru
+  if (vystup && t - obrOd < 120) return;
+  obrOd = t;
+  const zare = !vystup;
   for (const k of klice) {
     const b = o.get(k) || NIC;
     if (naObr.get(k) !== b) {
       naObr.set(k, b);
       const st = pole.get(k).style;
       st.background = CSS[b];
-      st.boxShadow = b === NIC ? "none" : "0 0 18px " + CSS[b] + "88";
+      st.boxShadow = b === NIC || !zare ? "none" : "0 0 18px " + CSS[b] + "88";
     }
   }
-  chci = o;
 }
-let tiky = 0;
+let tikOd = 0, snimekOd = 0;
 function hodiny() {
-  if (tiky++ % 3 === 0) snimek();
+  const t = ted();
+  if (t - tikOd < 2) return; // zmeškané tiky se nedohánějí
+  tikOd = t;
   posli();
+  if (t - snimekOd >= 28) { snimekOd = t; snimek(); posli(); }
 }
 try {
-  const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),10)"])));
+  const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),4)"])));
   let zije = false;
   w.onmessage = () => { zije = true; hodiny(); };
   setTimeout(() => { if (!zije) { w.terminate(); setInterval(hodiny, 10); } }, 1500);
